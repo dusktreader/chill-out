@@ -17,6 +17,8 @@ Options:
   -r, --root PATH         Project root (default: current directory).
   -e, --ecosystem TEXT    Force a specific backend (`npm` or `pypi`).
                           Auto-detected if omitted.
+      --ignore TEXT       Skip this package. Repeatable. Merged with any
+                          `ignore` list in the config file.
       --fast              Skip the safe-version lookup.
   -q, --quiet             Suppress the threshold table.
 ```
@@ -65,6 +67,8 @@ Options:
   -r, --root PATH         Project root (default: current directory).
   -e, --ecosystem TEXT    Force a specific backend (`npm` or `pypi`).
                           Auto-detected if omitted.
+      --ignore TEXT       Skip this package. Repeatable. Merged with any
+                          `ignore` list in the config file.
       --fix-style TEXT    `exact` (default) pins to a single version; `compatible`
                           writes a range that allows future patch and minor
                           releases. Overrides the `fix_style` config field.

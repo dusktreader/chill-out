@@ -444,3 +444,61 @@ class TestValidatorDefaults:
 
         cfg = ChillOutConfig(fix_style=None)  # ty: ignore[invalid-argument-type]
         assert cfg.fix_style is DEFAULT_FIX_STYLE
+
+    def test_explicit_none_ignore_yields_empty_frozenset(self) -> None:
+        """Passing `ignore=None` falls back to an empty frozenset."""
+        cfg = ChillOutConfig(ignore=None)  # ty: ignore[invalid-argument-type]
+        assert cfg.ignore == frozenset()
+
+
+class TestIgnoreConfig:
+    """Layered loading and validation for the `ignore` setting."""
+
+    def test_default_is_empty(self, tmp_path: Path) -> None:
+        cfg = load_config(tmp_path, EcosystemKind.PYPI)
+        assert cfg.ignore == frozenset()
+
+    def test_direct_construction(self) -> None:
+        cfg = ChillOutConfig(ignore=["requests", "httpx"])
+        assert cfg.ignore == frozenset({"requests", "httpx"})
+
+    def test_names_are_lowercased(self) -> None:
+        cfg = ChillOutConfig(ignore=["Requests", "HTTPX"])
+        assert cfg.ignore == frozenset({"requests", "httpx"})
+
+    def test_hyphens_are_not_collapsed(self) -> None:
+        """Hyphen and underscore are distinct; users must match the lockfile spelling."""
+        cfg = ChillOutConfig(ignore=["my-package"])
+        assert "my-package" in cfg.ignore
+        assert "my_package" not in cfg.ignore
+
+    def test_yaml_can_set_ignore(self, tmp_path: Path) -> None:
+        (tmp_path / ".chill-out.yaml").write_text("ignore:\n  - requests\n  - httpx\n")
+        cfg = load_config(tmp_path, EcosystemKind.PYPI)
+        assert cfg.ignore == frozenset({"requests", "httpx"})
+
+    def test_pyproject_can_set_ignore(self, tmp_path: Path) -> None:
+        (tmp_path / "pyproject.toml").write_text(
+            '[tool.chill-out]\nignore = ["requests", "httpx"]\n'
+        )
+        cfg = load_config(tmp_path, EcosystemKind.PYPI)
+        assert cfg.ignore == frozenset({"requests", "httpx"})
+
+    def test_package_json_can_set_ignore(self, tmp_path: Path) -> None:
+        import json as _json
+
+        (tmp_path / "package.json").write_text(
+            _json.dumps({"chill-out": {"ignore": ["lodash", "axios"]}})
+        )
+        cfg = load_config(tmp_path, EcosystemKind.NPM)
+        assert cfg.ignore == frozenset({"lodash", "axios"})
+
+    def test_non_list_value_raises_config_error(self, tmp_path: Path) -> None:
+        (tmp_path / ".chill-out.yaml").write_text("ignore: requests\n")
+        with pytest.raises(ConfigError, match="ignore.*must be a list"):
+            load_config(tmp_path, EcosystemKind.PYPI)
+
+    def test_unknown_key_still_raises(self, tmp_path: Path) -> None:
+        (tmp_path / ".chill-out.yaml").write_text("typo_ignore:\n  - requests\n")
+        with pytest.raises(ConfigError, match="Unknown configuration key"):
+            load_config(tmp_path, EcosystemKind.PYPI)

@@ -728,3 +728,54 @@ class TestReset:
         assert "Skipping rollback" in result.stdout
         assert "could not detect ecosystem" in result.stdout
         assert not (pypi_project / STATE_FILENAME).is_file()
+
+
+class TestCheckIgnoreFlag:
+    def test_ignore_flag_is_forwarded(self, pypi_project: Path) -> None:
+        """Passing ``--ignore`` on ``check`` merges names into the config ignore set."""
+        report = CheckReport(ecosystem=EcosystemKind.PYPI, checked=[])
+        with _patch_check_returning(report) as mock:
+            result = CliRunner().invoke(
+                cli,
+                ["check", "--root", str(pypi_project), "--ignore", "requests", "--ignore", "click"],
+            )
+        assert result.exit_code == 0
+        _, kwargs = mock.call_args
+        assert "requests" in kwargs.get("config").ignore
+        assert "click" in kwargs.get("config").ignore
+
+
+class TestFixIgnoreAndStyleFlags:
+    def test_ignore_flag_is_forwarded(self, pypi_project: Path) -> None:
+        """Passing ``--ignore`` on ``fix`` merges names into the config ignore set."""
+        report = CheckReport(ecosystem=EcosystemKind.PYPI, checked=[])
+        with (
+            _patch_check_returning(report) as mock,
+            patch("chill_out.ecosystems.pypi.backend.PypiEcosystem.apply_fixes", return_value=AppliedFixes(entries=[], log=[])),
+            patch("chill_out.ecosystems.pypi.backend.PypiEcosystem.apply_override_fixes", return_value=AppliedFixes(entries=[], log=[])),
+        ):
+            result = CliRunner().invoke(
+                cli,
+                ["fix", "--root", str(pypi_project), "--ignore", "requests", "--no-recheck"],
+            )
+        assert result.exit_code == 0
+        _, kwargs = mock.call_args
+        assert "requests" in kwargs.get("config").ignore
+
+    def test_fix_style_flag_overrides_config(self, pypi_project: Path) -> None:
+        """Passing ``--fix-style`` on ``fix`` overrides the config value for the run."""
+        from chill_out.constants import FixStyle
+
+        report = CheckReport(ecosystem=EcosystemKind.PYPI, checked=[])
+        with (
+            _patch_check_returning(report) as mock,
+            patch("chill_out.ecosystems.pypi.backend.PypiEcosystem.apply_fixes", return_value=AppliedFixes(entries=[], log=[])),
+            patch("chill_out.ecosystems.pypi.backend.PypiEcosystem.apply_override_fixes", return_value=AppliedFixes(entries=[], log=[])),
+        ):
+            result = CliRunner().invoke(
+                cli,
+                ["fix", "--root", str(pypi_project), "--fix-style", "compatible", "--no-recheck"],
+            )
+        assert result.exit_code == 0
+        _, kwargs = mock.call_args
+        assert kwargs.get("config").fix_style == FixStyle.COMPATIBLE

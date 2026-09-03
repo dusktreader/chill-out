@@ -45,6 +45,17 @@ lookup (saves a registry round-trip per violating package):
     fast: true
 ```
 
+Use `ignore` to skip packages you own or trust unconditionally. The value is
+newline-separated and merges with any `ignore` list already in your config file:
+
+```yaml
+- uses: dusktreader/chill-out-action@v1
+  with:
+    ignore: |
+      jawa
+      ewok
+```
+
 
 ### Scheduled fix PR
 

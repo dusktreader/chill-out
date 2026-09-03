@@ -14,6 +14,10 @@ import httpx
 import pendulum
 from loguru import logger
 
+import json
+
+import tomlkit
+
 from chill_out.config import ChillOutConfig, load_config
 from chill_out.constants import DEFAULT_CONCURRENCY, DEFAULT_TIMEOUT, AuditStatus, EcosystemKind, FixStyle
 from chill_out.cooldown import find_safe_principal_version, find_safe_version, is_within_cooldown, release_type
@@ -136,6 +140,9 @@ async def check_async(
     now = now or pendulum.now("UTC")
     all_packages = ecosystem.load_installed()
     packages = filter_by_groups(all_packages, config)
+    root_name = _read_root_package_name(ecosystem.root)
+    effective_ignore = config.ignore | ({root_name} if root_name else set())
+    packages = filter_by_ignore(packages, effective_ignore)
     if on_start is not None:
         on_start(list(packages))
     semaphore = asyncio.Semaphore(concurrency)
@@ -413,6 +420,47 @@ def candidate_principal_versions(
             continue
         out.append(ver_str)
     return out
+
+
+def _read_root_package_name(root: Path) -> str | None:
+    """
+    Return the lowercased name of the root package, or `None` if unreadable.
+
+    Tries `pyproject.toml` first (`project.name`), then `package.json` (`name`).
+    """
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            doc = tomlkit.parse(pyproject.read_text())
+            name = doc.get("project", {}).get("name")
+            if name:
+                return str(name).lower()
+        except Exception:  # noqa: BLE001  # pragma: no cover
+            pass
+
+    package_json = root / "package.json"
+    if package_json.is_file():
+        try:
+            doc = json.loads(package_json.read_text())
+            name = doc.get("name")
+            if name:
+                return str(name).lower()
+        except Exception:  # noqa: BLE001  # pragma: no cover
+            pass
+
+    return None
+
+
+def filter_by_ignore(packages: list[InstalledPackage], ignore: frozenset[str]) -> list[InstalledPackage]:
+    """
+    Drop packages whose lowercased name appears in `ignore`.
+
+    Matching is case-insensitive to align with PEP 503 name normalization.
+    """
+    if not ignore:
+        return packages
+    lowered = frozenset(n.lower() for n in ignore)
+    return [pkg for pkg in packages if pkg.name.lower() not in lowered]
 
 
 def filter_by_groups(packages: list[InstalledPackage], config: ChillOutConfig) -> list[InstalledPackage]:

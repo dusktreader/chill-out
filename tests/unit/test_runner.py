@@ -1288,3 +1288,136 @@ class TestRunnerCoverageGapFillers:
         out = dedupe_actions(actions)
         assert len(out) == 1
         assert out[0].version == "apple"
+
+
+class TestReadRootPackageName:
+    """_read_root_package_name discovers the project's own name from manifest files."""
+
+    def test_reads_name_from_pyproject(self, tmp_path: Path) -> None:
+        from chill_out.runner import _read_root_package_name
+
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "my-package"\n')
+        assert _read_root_package_name(tmp_path) == "my-package"
+
+    def test_lowercases_pyproject_name(self, tmp_path: Path) -> None:
+        from chill_out.runner import _read_root_package_name
+
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "My-Package"\n')
+        assert _read_root_package_name(tmp_path) == "my-package"
+
+    def test_reads_name_from_package_json(self, tmp_path: Path) -> None:
+        import json
+
+        from chill_out.runner import _read_root_package_name
+
+        (tmp_path / "package.json").write_text(json.dumps({"name": "my-app", "version": "1.0.0"}))
+        assert _read_root_package_name(tmp_path) == "my-app"
+
+    def test_prefers_pyproject_over_package_json(self, tmp_path: Path) -> None:
+        import json
+
+        from chill_out.runner import _read_root_package_name
+
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "py-project"\n')
+        (tmp_path / "package.json").write_text(json.dumps({"name": "js-project"}))
+        assert _read_root_package_name(tmp_path) == "py-project"
+
+    def test_returns_none_when_no_manifest(self, tmp_path: Path) -> None:
+        from chill_out.runner import _read_root_package_name
+
+        assert _read_root_package_name(tmp_path) is None
+
+    def test_returns_none_when_pyproject_has_no_project_name(self, tmp_path: Path) -> None:
+        from chill_out.runner import _read_root_package_name
+
+        (tmp_path / "pyproject.toml").write_text("[tool.something]\nfoo = 1\n")
+        assert _read_root_package_name(tmp_path) is None
+
+
+class TestFilterByIgnore:
+    """filter_by_ignore drops packages whose names appear in the ignore set."""
+
+    def test_drops_exact_match(self) -> None:
+        from chill_out.runner import filter_by_ignore
+
+        pkgs = [
+            InstalledPackage(name="requests", version="2.31.0", ecosystem=EcosystemKind.NPM),
+            InstalledPackage(name="httpx", version="0.27.0", ecosystem=EcosystemKind.NPM),
+        ]
+        kept = filter_by_ignore(pkgs, frozenset({"requests"}))
+        assert [p.name for p in kept] == ["httpx"]
+
+    def test_match_is_case_insensitive(self) -> None:
+        from chill_out.runner import filter_by_ignore
+
+        pkgs = [InstalledPackage(name="requests", version="2.31.0", ecosystem=EcosystemKind.NPM)]
+        assert filter_by_ignore(pkgs, frozenset({"REQUESTS"})) == []
+
+    def test_empty_ignore_returns_all(self) -> None:
+        from chill_out.runner import filter_by_ignore
+
+        pkgs = [
+            InstalledPackage(name="a", version="1.0.0", ecosystem=EcosystemKind.NPM),
+            InstalledPackage(name="b", version="1.0.0", ecosystem=EcosystemKind.NPM),
+        ]
+        assert filter_by_ignore(pkgs, frozenset()) == pkgs
+
+    def test_hyphens_and_underscores_are_distinct(self) -> None:
+        """Ignoring 'my-package' does not drop 'my_package' — names must match exactly."""
+        from chill_out.runner import filter_by_ignore
+
+        pkgs = [InstalledPackage(name="my_package", version="1.0.0", ecosystem=EcosystemKind.NPM)]
+        kept = filter_by_ignore(pkgs, frozenset({"my-package"}))
+        assert kept == pkgs
+
+    async def test_check_async_respects_config_ignore(self, now) -> None:
+        """Packages in config.ignore are filtered before any registry call."""
+        cfg = ChillOutConfig(
+            cooldown_days={ReleaseType.MAJOR: 30, ReleaseType.DEFAULT: 5},
+            ignore=["requests"],
+        )
+        eco = _FakeEcosystem(
+            packages=[
+                InstalledPackage(name="requests", version="2.31.0", ecosystem=EcosystemKind.NPM),
+                InstalledPackage(name="httpx", version="0.27.0", ecosystem=EcosystemKind.NPM),
+            ],
+            data={
+                "requests": PackageInfo(
+                    name="requests",
+                    releases={"2.31.0": PackageRelease(version="2.31.0", published=now.subtract(days=1))},
+                ),
+                "httpx": PackageInfo(
+                    name="httpx",
+                    releases={"0.27.0": PackageRelease(version="0.27.0", published=now.subtract(days=200))},
+                ),
+            },
+        )
+        report = await check_async(eco, config=cfg, now=now)
+        assert {p.name for p in report.checked} == {"httpx"}
+        assert "requests" not in eco.calls
+
+    async def test_check_async_auto_ignores_root_package(self, now, tmp_path: Path) -> None:
+        """The root package is silently excluded even without an explicit ignore config."""
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "my-app"\n')
+
+        eco = _FakeEcosystem(
+            packages=[
+                InstalledPackage(name="my-app", version="1.0.0", ecosystem=EcosystemKind.NPM),
+                InstalledPackage(name="httpx", version="0.27.0", ecosystem=EcosystemKind.NPM),
+            ],
+            data={
+                "my-app": PackageInfo(
+                    name="my-app",
+                    releases={"1.0.0": PackageRelease(version="1.0.0", published=now.subtract(days=1))},
+                ),
+                "httpx": PackageInfo(
+                    name="httpx",
+                    releases={"0.27.0": PackageRelease(version="0.27.0", published=now.subtract(days=200))},
+                ),
+            },
+        )
+        eco.root = tmp_path
+        cfg = ChillOutConfig(cooldown_days={ReleaseType.DEFAULT: 5})
+        report = await check_async(eco, config=cfg, now=now)
+        assert {p.name for p in report.checked} == {"httpx"}
+        assert "my-app" not in eco.calls

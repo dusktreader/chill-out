@@ -80,6 +80,16 @@ class ChillOutConfig(BaseModel):
             """
         ),
     )
+    ignore: frozenset[str] = Field(
+        default_factory=frozenset,
+        description=unwrap(
+            """
+            Package names to exclude from all cooldown checks. Names are matched
+            case-insensitively against the PEP 503-normalized names in the lockfile.
+            The root package itself is always excluded automatically.
+            """
+        ),
+    )
 
     @field_validator("cooldown_days", mode="before")
     @classmethod
@@ -109,6 +119,14 @@ class ChillOutConfig(BaseModel):
         coerced = cls.coerce_fix_style(raw, source="<input>")
         if coerced is None:
             return DEFAULT_FIX_STYLE
+        return coerced
+
+    @field_validator("ignore", mode="before")
+    @classmethod
+    def _validate_ignore(cls, raw: Any) -> frozenset[str]:
+        coerced = cls.coerce_ignore(raw, source="<input>")
+        if coerced is None:
+            return frozenset()
         return coerced
 
     @classmethod
@@ -194,6 +212,26 @@ class ChillOutConfig(BaseModel):
         )
         return FixStyle(name)
 
+    @classmethod
+    def coerce_ignore(cls, raw: Any, *, source: str) -> frozenset[str] | None:
+        """
+        Map a list of package names into a frozenset for exact matching.
+
+        Names are lowercased to match the PEP 503-normalized names that the
+        PyPI backend stores in `InstalledPackage.name`. Returns `None` when the
+        value is missing so callers can distinguish "not configured" from
+        "explicitly empty".
+        """
+        if raw is None:
+            return None
+        if isinstance(raw, frozenset):
+            return raw
+        ConfigError.require_condition(
+            isinstance(raw, (list, tuple)),
+            f"ignore in {source} must be a list, got {type(raw).__name__}",
+        )
+        return frozenset(str(entry).lower() for entry in raw)
+
     def for_release_type(self, rel_type: ReleaseType) -> int:
         """Return the cooldown threshold (days) for the given release type.
 
@@ -253,7 +291,7 @@ def _config_from_block(block: dict[str, Any], *, source: str) -> ChillOutConfig:
     `cooldown_days`). Unknown top-level keys raise `ConfigError` so user typos
     surface immediately instead of being silently ignored.
     """
-    known_keys = {"cooldown", "include_groups", "fix_style"}
+    known_keys = {"cooldown", "include_groups", "fix_style", "ignore"}
     unknown = sorted(set(block) - known_keys)
     ConfigError.require_condition(
         not unknown,
@@ -271,6 +309,10 @@ def _config_from_block(block: dict[str, Any], *, source: str) -> ChillOutConfig:
     style = ChillOutConfig.coerce_fix_style(block.get("fix_style"), source=source)
     if style is not None:
         kwargs["fix_style"] = style
+
+    ignored = ChillOutConfig.coerce_ignore(block.get("ignore"), source=source)
+    if ignored is not None:
+        kwargs["ignore"] = ignored
 
     with ConfigError.handle_errors(
         f"Invalid configuration in {source}",

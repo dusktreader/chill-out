@@ -64,6 +64,35 @@ of the groups of every top-level dependency that pulls them in. A transitive rea
 included whenever either group is in `include_groups`.
 
 
+## Ignoring packages
+
+Some packages don't need a cooldown check. Internal helpers, generated code, local path dependencies, anything you
+ship yourself and trust on sight. The `ignore` key takes a list of package names to skip entirely.
+
+```yaml
+# .chill-out.yaml
+ignore:
+  - my-internal-lib
+  - codegen-helper
+```
+
+Names are matched against the lockfile after PEP 503 normalization (lowercase, hyphens replacing underscores). Write the
+name exactly as it appears in the lockfile. `My_Package` and `my-package` are different strings; check the lockfile to
+see which form your resolver wrote.
+
+The project's own root package is always ignored automatically. `chill-out` reads `project.name` from `pyproject.toml`
+(or `name` from `package.json`) and adds it to the ignore set before the check runs, so you never have to list it
+yourself.
+
+You can also pass `--ignore` on the command line to skip a package for a single run without touching the config file:
+
+```bash
+chill-out check --ignore jawa --ignore ewok
+```
+
+The CLI flag merges with whatever `ignore` the config already contains; it doesn't replace it.
+
+
 ## Fix style
 
 When `chill-out fix` rewrites a manifest, the `fix_style` setting controls the shape of the resulting requirement. Two styles
@@ -139,6 +168,9 @@ cooldown:
 include_groups:
   - main
   - dev
+ignore:
+  - jawa
+  - ewok
 ```
 
 
@@ -149,6 +181,7 @@ If you'd rather not add another config file, add a `[tool.chill-out]` table:
 ```toml
 [tool.chill-out]
 include_groups = ["main", "dev"]
+ignore = ["jawa", "ewok"]
 
 [tool.chill-out.cooldown]
 major = 60
@@ -169,6 +202,7 @@ optional, mirroring the yaml and pyproject shapes:
   "version": "1.0.0",
   "chill-out": {
     "include_groups": ["main", "peer"],
+    "ignore": ["jawa", "ewok"],
     "cooldown": {
       "major": 60,
       "minor": 14,

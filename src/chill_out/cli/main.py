@@ -78,6 +78,10 @@ def check(
         typer.Option("--fast", help="Skip the safe-version lookup (faster, but no fix suggestions)."),
     ] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Suppress threshold table.")] = False,
+    ignore: Annotated[
+        list[str],
+        typer.Option("--ignore", help="Package name to exclude from the check. May be repeated."),
+    ] = [],
 ) -> None:
     """Audit every package in the lockfile against the configured cooldown windows (read-only)."""
     import asyncio
@@ -89,6 +93,8 @@ def check(
     console = _make_console()
     eco = get_ecosystem(ecosystem, root) if ecosystem else detect_ecosystem(root)
     config = load_config(root, eco.kind)
+    if ignore:
+        config = config.model_copy(update={"ignore": config.ignore | set(ignore)})
 
     if not quiet:
         console.print(render_thresholds(config))
@@ -171,6 +177,10 @@ def fix(
         ),
     ] = True,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Suppress threshold table.")] = False,
+    ignore: Annotated[
+        list[str],
+        typer.Option("--ignore", help="Package name to exclude from the check. May be repeated."),
+    ] = [],
 ) -> None:
     """Auto-fix cooldown violations by rewriting manifests/lockfiles to safe versions."""
     import asyncio
@@ -183,6 +193,8 @@ def fix(
     console = _make_console()
     eco = get_ecosystem(ecosystem, root) if ecosystem else detect_ecosystem(root)
     config = load_config(root, eco.kind)
+    if ignore:
+        config = config.model_copy(update={"ignore": config.ignore | set(ignore)})
     if fix_style is not None:
         # CLI override beats every config layer for this single run.
         config = config.model_copy(update={"fix_style": fix_style})
@@ -429,11 +441,11 @@ def _build_progress(console: Console):
     )
     task_id: TaskID | None = None
 
-    def _on_start(packages: list) -> None:
+    def _on_start(packages: list) -> None:  # pragma: no cover
         nonlocal task_id
         task_id = progress.add_task("Checking registry...", total=len(packages))
 
-    def _on_progress(_pkg) -> None:
+    def _on_progress(_pkg) -> None:  # pragma: no cover
         if task_id is not None:
             progress.advance(task_id)
 

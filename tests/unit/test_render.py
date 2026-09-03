@@ -8,7 +8,7 @@ from chill_out.config import ChillOutConfig
 from chill_out.constants import EcosystemKind, ReleaseType
 from chill_out.ecosystems.npm.backend import NpmEcosystem
 from chill_out.models import CheckReport, InstalledPackage, SafeVersion, SkipReason, Violation
-from chill_out.render import format_package_node, render_include_groups, render_thresholds
+from chill_out.render import format_package_node, format_groups, render_include_groups, render_thresholds
 from chill_out.render import render_report as _render_report
 from rich.console import Console
 
@@ -236,6 +236,25 @@ class TestFormatPackageNode:
     def test_version_none_renders_only_name(self) -> None:
         """`format_package_node` returns just the bold name when no version is known."""
         assert format_package_node("foo", None) == "[bold]foo[/bold]"
+
+
+class TestFormatGroups:
+    def test_empty_tuple_returns_empty_string(self) -> None:
+        assert format_groups(()) == ""
+
+    def test_single_group_renders_dim_label(self) -> None:
+        from chill_out.constants import DependencyGroup
+
+        result = format_groups((DependencyGroup.DEV,))
+        assert "dev" in result
+        assert result.startswith(" ")
+
+    def test_multiple_groups_join_with_comma(self) -> None:
+        from chill_out.constants import DependencyGroup
+
+        result = format_groups((DependencyGroup.MAIN, DependencyGroup.DEV))
+        assert "main" in result
+        assert "dev" in result
 
 
 class TestRenderReportSkipsAndIntermediates:
